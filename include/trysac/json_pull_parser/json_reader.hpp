@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <istream>
+#include <memory_resource>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -39,6 +40,8 @@ struct ReaderOptions {
   std::size_t max_depth = 512;
   /// Maximum bytes of one decoded string, key or number; larger fails with code `max_token_bytes`.
   std::size_t max_token_bytes = 1048576;
+  /// Memory resource for every buffer the reader allocates. It must outlive the reader.
+  std::pmr::memory_resource* resource = std::pmr::get_default_resource();
 };
 
 /// @brief The only error of this library. `code()` is stable and machine readable.
@@ -170,7 +173,7 @@ class JsonReader {
 
   /// @brief The JSON Pointer (RFC 6901) of the current event, such as `/items/3/name`.
   /// @return The pointer; empty for the top-level value.
-  [[nodiscard]] std::string path() const { return path_; }
+  [[nodiscard]] std::string path() const { return {path_.data(), path_.size()}; }
 
  private:
   struct Frame {
@@ -203,16 +206,16 @@ class JsonReader {
 
   Source* source_;
   ReaderOptions options_;
-  std::vector<char> buffer_;
+  std::pmr::vector<char> buffer_;
   std::size_t pos_ = 0;
   std::size_t len_ = 0;
   bool eof_ = false;
   std::size_t offset_ = 0;
   std::size_t line_ = 1;
   std::size_t column_ = 1;
-  std::vector<Frame> frames_;
-  std::string token_;
-  std::string path_;
+  std::pmr::vector<Frame> frames_;
+  std::pmr::string token_;
+  std::pmr::string path_;
   std::optional<Event> last_;
   bool started_ = false;
   bool skipping_ = false;
