@@ -1,0 +1,1 @@
+{"lang": "cpp", "package": "trysac-json-pull-parser", "commands": {"install": [["cmake", "-P", "scripts/configure.cmake"]], "check": [["cmake", "-P", "scripts/check.cmake"]]}}
