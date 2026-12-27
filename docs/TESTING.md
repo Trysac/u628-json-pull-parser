@@ -3,34 +3,24 @@
 ## Running
 
 ```sh
-cmake -P scripts/check.cmake -- tests   # Catch2 tests under llvm-cov
-cmake -P scripts/check.cmake            # every gate, as CI and the factory run it
+cmake -P scripts/check.cmake -- tests   # Catch2 tests
+cmake -P scripts/check.cmake            # every gate
 ```
 
-## Policy
+## Test files
 
-- Line coverage of the library (`include/` and `src/`, measured by llvm-cov) must stay
-  at or above 80 %; the gate fails below it.
-- Tests exercise the public API. They assert every observable effect: returned values, thrown
-  exceptions (`CHECK_THROWS_MATCHES`) and their messages.
-- Property tests draw inputs with Catch2 generators (`GENERATE(take(200, random(...)))`) and
-  state invariants such as idempotence or round trips; the test run fixes the random seed.
-- Each bug fix starts with a failing test that reproduces it.
-- Tests are deterministic: no network, no wall clock, no dependence on test order.
+All tests are in `tests/`, linked into one Catch2 executable.
 
-## Tiers
+- `json_reader_test.cpp`: unit tests of the public API. They cover the events of sample documents, event names with `to_string`, number accessors (`as_int64`, `as_double`, raw `text()`), string escapes and UTF-8 validation with error codes, invalid documents, error offset, line and column, `skip_value`, `max_depth` and `max_token_bytes` limits, JSON Pointer paths, and bad input streams.
+- `json_reader_properties_test.cpp`: property tests. A generator builds random documents with known events and checks that the reader returns them for whole input, several chunk sizes and a split source. It also checks that every proper prefix of a generated container document is rejected and that `skip_value` consumes exactly one generated value.
+- `constant_memory_test.cpp`: test `constant_memory`. It replaces the global `operator new` to count allocations, then reads arrays of 1,000 and 1,000,000 numbers and checks that the event counts are correct and that the larger read allocates no more bytes and no more calls than the smaller one.
+- `json_reader_conformance_test.cpp`: test tagged `[conformance]`. It reads the JSONTestSuite `test_parsing` folder named by the environment variable `JSONTESTSUITE_DIR`. Files `y_*` must be accepted and `n_*` refused. The choice for each `i_*` file in a table in the test is checked; files not in the table are only required not to crash. The test calls `SKIP` when the variable is not set.
+- `support.hpp`: shared helpers (a split source, event collection, `accepts`, `error_of`).
 
-- Local tier (every gate run, coverage measured here): unit and property tests, plus conformance
-  on small fixtures kept in the repository.
-- CI tier: conformance that needs an external tool or a download. Tag the test case with
-  `[conformance]` (`TEST_CASE("name", "[conformance]")`); the local run filters the tag out
-  (`~[conformance]`) unless `FABRICA_CI=1`, while the lint gate always compiles it. The CI
-  `conformance` job sets `FABRICA_CI=1` and runs the full suite. Tools are installed by the
-  optional `ci/conformance-setup.sh` (bash, CI only; verify every download against a pinned
-  SHA-256), and tests `SKIP()` cleanly when their tool is missing.
+## Conformance tier
+
+The `[conformance]` test needs the external suite. `ci/conformance-setup.sh` downloads a pinned release, checks its SHA-256 before unpacking and exports the folder. Without it the test is skipped. The local run is not expected to include it.
 
 ## Layout
 
-Tests live in `tests/`, one `*_test.cpp` file per area, all linked into one Catch2 executable.
-Fixtures and golden files go in `tests/fixtures/` (never compiled); tests open them relative to
-the repository root, the working directory of the test run.
+Fixtures, if any, go in `tests/fixtures/`. Tests open them relative to the repository root.

@@ -9,4 +9,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add `JsonReader`, a streaming JSON pull parser with chunk-independent events, UTF-8 validation, JSON Pointer paths, `skip_value()`, depth and token limits, and positioned `ParseError`s.
 - Initial project structure from the factory utility template.
