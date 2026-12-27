@@ -2,27 +2,27 @@
 
 ## Threat model
 
-`json-pull-parser` is a pure library without I/O. The main risks are:
+`json-pull-parser` is a library with no network access. Its only I/O is reading from a `Source`; `StreamSource` reads from a `std::istream` supplied by the caller. Input is treated as untrusted.
 
-- **Supply chain**: a compromised dependency, vcpkg port or CI action. Mitigation: standard
-  library only, every vcpkg port pinned by `vcpkg.json`'s `builtin-baseline` and each direct
-  dependency by an exact override, OSV advisories over the upstream release of every installed
-  port and OSV-Scanner over the repository in the gates, Dependabot weekly updates, actions
-  pinned by commit SHA, minimal workflow permissions.
-- **Leaked secrets**: tokens committed by mistake. Mitigation: `gitleaks` runs in the local gates
-  and in CI; `.env` files are git-ignored.
-- **Memory and injection bugs**: buffer overflows, format strings, command injection.
-  Mitigation: clang-tidy (bugprone, cert, clang-analyzer and cppcoreguidelines checks) and the
-  compiler with warnings as errors, and the factory's Semgrep rules
-  (`.semgrep/factory-rules.yml`, `nosemgrep` ignored): no `system`/`popen`, no unbounded
-  `strcpy`/`sprintf`, no non-literal format strings; fix the code instead of silencing it.
-- **Untrusted input**: callers may pass hostile strings. Mitigation: validate input and throw
-  explicit, documented exceptions; use `std::string`, `std::string_view` and bounds-checked
-  access instead of raw buffers.
+### Defended
 
-## Publishing
+- Malformed input: syntax errors stop the reader with a `ParseError` that gives the code, byte offset, line and column.
+- Deep nesting: `max_depth` (default 512) caps the frame stack; exceeding it raises code `max_depth`.
+- Large tokens: `max_token_bytes` (default 1 MiB) caps each key, string and number; exceeding it raises code `max_token_bytes`.
+- Invalid text: invalid UTF-8, overlong forms, encoded surrogates, values above U+10FFFF, lone surrogate escapes, invalid escapes and raw control characters in strings are rejected.
+- Memory use does not grow with the document size: only the current token, the path and the frame stack are stored, and the last two are bounded by the limits above.
+- Skipped content (`skip_value`) is still syntax-checked.
+- A bad input stream raises an `io` error instead of returning truncated data.
 
-Releases are git tags; publishing to a vcpkg registry or ConanCenter needs a maintainer account
-and a reviewed port, which are never stored in the repository.
+### Not defended
 
-To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+- Total input size and the number of events are not limited. Work is linear in the input, and no timeout is applied.
+- `max_token_bytes` applies to each token separately. The path can hold up to `max_depth` keys, each up to `max_token_bytes` bytes, and escaping in a path can double a key's size. The total is not capped.
+- Duplicate keys are not detected, and values are not interpreted beyond the typed accessors.
+- A `Source` that blocks or throws is not guarded; its exceptions propagate to the caller.
+- Allocation failure is not handled by the library and surfaces as `std::bad_alloc`.
+- The library does not authenticate input, handle secrets, or sanitise data for other consumers.
+
+## Dependencies and publishing
+
+The library uses the standard library only. The package is not published; no registry upload is made from the repository.
