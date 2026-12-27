@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -56,10 +55,11 @@ std::string read_file(const fs::path& path) {
 }  // namespace
 
 TEST_CASE("JSONTestSuite test_parsing", "[conformance]") {
-  const char* dir = std::getenv("JSONTESTSUITE_DIR");  // NOLINT(concurrency-mt-unsafe)
+  // Filled by ci/conformance-setup.sh; the tests run with the repository root as the working directory.
+  const fs::path dir = "build/conformance/json-test-suite/test_parsing";
   const auto table = implementation_defined();
-  if (dir == nullptr || !fs::is_directory(dir)) {
-    SKIP("JSONTESTSUITE_DIR is not set; run ci/conformance-setup.sh first");
+  if (!fs::is_directory(dir)) {
+    SKIP("build/conformance/json-test-suite/test_parsing is missing; run ci/conformance-setup.sh first");
   }
   std::vector<fs::path> files;
   for (const auto& entry : fs::directory_iterator(dir)) {

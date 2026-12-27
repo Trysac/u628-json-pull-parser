@@ -82,7 +82,12 @@ std::size_t StreamSource::read(char* buffer, std::size_t capacity) {
 }
 
 JsonReader::JsonReader(Source& source, ReaderOptions options)
-    : source_(&source), options_(options), buffer_(kBufferSize) {}
+    : source_(&source),
+      options_(options),
+      buffer_(kBufferSize, options.resource),
+      frames_(options.resource),
+      token_(options.resource),
+      path_(options.resource) {}
 
 void JsonReader::fail(const char* code, const char* message) const {
   throw ParseError(code, message, offset_, line_, column_);

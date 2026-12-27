@@ -31,52 +31,122 @@ constexpr std::array<const char*, 7> kNumbers{
 constexpr std::array<const char*, 5> kSpaces{"", " ", "\n", "\t ", "\r\n"};
 
 // A generator that produces a document and, at the same time, the events a correct reader must give.
+// Containers are expanded with an explicit work stack instead of recursion.
 class Generator {
  public:
   explicit Generator(std::uint32_t seed) : rng_(seed) {}
 
-  std::string text;  // NOLINT(cppcoreguidelines-non-private-member-variables-in-classes)
-  std::vector<std::pair<Event, std::string>>
-      expected;  // NOLINT(cppcoreguidelines-non-private-member-variables-in-classes)
-
-  void value(int depth) {  // NOLINT(misc-no-recursion)
-    whitespace();
-    switch (rng_() % (depth > 0 ? 7U : 5U)) {
-      case 0: {
-        const std::string number = kNumbers.at(rng_() % kNumbers.size());
-        text += number;
-        expected.emplace_back(Event::number, number);
-        break;
-      }
-      case 1:
-        string_token(Event::string);
-        break;
-      case 2:
-        text += "true";
-        expected.emplace_back(Event::boolean, "true");
-        break;
-      case 3:
-        text += "false";
-        expected.emplace_back(Event::boolean, "false");
-        break;
-      case 4:
-        text += "null";
-        expected.emplace_back(Event::null, "null");
-        break;
-      case 5:
-        array(depth);
-        break;
-      default:
-        object(depth);
-        break;
+  void value(int depth) {
+    std::vector<Frame> work{Frame{.kind = Kind::value, .depth = depth, .index = 0, .is_array = false}};
+    while (!work.empty()) {
+      const Frame frame = work.back();
+      work.pop_back();
+      step(frame, work);
     }
-    whitespace();
   }
+
+  [[nodiscard]] const std::string& text() const { return text_; }
+  [[nodiscard]] const std::vector<std::pair<Event, std::string>>& expected() const { return expected_; }
 
   std::size_t random(std::size_t bound) { return rng_() % bound; }
 
  private:
-  void whitespace() { text += kSpaces.at(rng_() % kSpaces.size()); }
+  enum class Kind : std::uint8_t { value, whitespace, close, array_item, object_item };
+
+  struct Frame {
+    Kind kind;
+    int depth;  // depth of the value this frame produces (items) or unused
+    std::uint32_t index;
+    bool is_array;
+  };
+
+  void step(const Frame& frame, std::vector<Frame>& work) {
+    switch (frame.kind) {
+      case Kind::value:
+        open_value(frame.depth, work);
+        break;
+      case Kind::whitespace:
+        whitespace();
+        break;
+      case Kind::close:
+        close(frame.is_array);
+        break;
+      case Kind::array_item:
+        if (frame.index > 0) {
+          text_ += ',';
+        }
+        work.push_back(Frame{.kind = Kind::value, .depth = frame.depth, .index = 0, .is_array = false});
+        break;
+      case Kind::object_item:
+        if (frame.index > 0) {
+          text_ += ',';
+        }
+        whitespace();
+        string_token(Event::key);
+        whitespace();
+        text_ += ':';
+        work.push_back(Frame{.kind = Kind::value, .depth = frame.depth, .index = 0, .is_array = false});
+        break;
+    }
+  }
+
+  void open_value(int depth, std::vector<Frame>& work) {
+    whitespace();
+    switch (rng_() % (depth > 0 ? 7U : 5U)) {
+      case 0: {
+        const std::string number = kNumbers.at(rng_() % kNumbers.size());
+        text_ += number;
+        expected_.emplace_back(Event::number, number);
+        whitespace();
+        break;
+      }
+      case 1:
+        string_token(Event::string);
+        whitespace();
+        break;
+      case 2:
+        text_ += "true";
+        expected_.emplace_back(Event::boolean, "true");
+        whitespace();
+        break;
+      case 3:
+        text_ += "false";
+        expected_.emplace_back(Event::boolean, "false");
+        whitespace();
+        break;
+      case 4:
+        text_ += "null";
+        expected_.emplace_back(Event::null, "null");
+        whitespace();
+        break;
+      case 5:
+        open_container(true, depth, work);
+        break;
+      default:
+        open_container(false, depth, work);
+        break;
+    }
+  }
+
+  // Pushed in reverse so that the frames run as: opening bracket (done here), items, closing bracket, trailing space.
+  void open_container(bool is_array, int depth, std::vector<Frame>& work) {
+    const auto count = static_cast<std::uint32_t>(rng_() % 4);
+    text_ += is_array ? '[' : '{';
+    expected_.emplace_back(is_array ? Event::array_begin : Event::object_begin, "");
+    work.push_back(Frame{.kind = Kind::whitespace, .depth = 0, .index = 0, .is_array = false});
+    work.push_back(Frame{.kind = Kind::close, .depth = 0, .index = 0, .is_array = is_array});
+    const Kind item_kind = is_array ? Kind::array_item : Kind::object_item;
+    for (std::uint32_t i = count; i > 0; --i) {
+      work.push_back(Frame{.kind = item_kind, .depth = depth - 1, .index = i - 1, .is_array = is_array});
+    }
+  }
+
+  void close(bool is_array) {
+    text_ += is_array ? ']' : '}';
+    expected_.emplace_back(is_array ? Event::array_end : Event::object_end, "");
+  }
+
+  void whitespace() { text_ += kSpaces.at(rng_() % kSpaces.size()); }
 
   void string_token(Event kind) {
     std::string json = "\"";
@@ -88,43 +158,13 @@ class Generator {
       decoded += piece.second;
     }
     json += '"';
-    text += json;
-    expected.emplace_back(kind, decoded);
-  }
-
-  void array(int depth) {  // NOLINT(misc-no-recursion)
-    text += '[';
-    expected.emplace_back(Event::array_begin, "");
-    const auto count = rng_() % 4;
-    for (std::uint32_t i = 0; i < count; ++i) {
-      if (i > 0) {
-        text += ',';
-      }
-      value(depth - 1);
-    }
-    text += ']';
-    expected.emplace_back(Event::array_end, "");
-  }
-
-  void object(int depth) {  // NOLINT(misc-no-recursion)
-    text += '{';
-    expected.emplace_back(Event::object_begin, "");
-    const auto count = rng_() % 4;
-    for (std::uint32_t i = 0; i < count; ++i) {
-      if (i > 0) {
-        text += ',';
-      }
-      whitespace();
-      string_token(Event::key);
-      whitespace();
-      text += ':';
-      value(depth - 1);
-    }
-    text += '}';
-    expected.emplace_back(Event::object_end, "");
+    text_ += json;
+    expected_.emplace_back(kind, decoded);
   }
 
   std::mt19937 rng_;
+  std::string text_;
+  std::vector<std::pair<Event, std::string>> expected_;
 };
 
 std::vector<std::pair<Event, std::string>> project(const std::vector<Item>& items) {
@@ -142,13 +182,13 @@ TEST_CASE("generated documents give the events of the generator for any chunking
   for (std::uint32_t seed = 1; seed <= 300; ++seed) {
     Generator generator(seed);
     generator.value(4);
-    auto want = generator.expected;
+    auto want = generator.expected();
     want.emplace_back(Event::end, "");
     const std::size_t chunk = 1 + generator.random(7);
-    const std::size_t split = generator.random(generator.text.size() + 1);
-    SplitSource split_source(generator.text, split);
-    CHECK(project(collect_text(generator.text)) == want);
-    CHECK(project(collect_text(generator.text, chunk)) == want);
+    const std::size_t split = generator.random(generator.text().size() + 1);
+    SplitSource split_source(generator.text(), split);
+    CHECK(project(collect_text(generator.text())) == want);
+    CHECK(project(collect_text(generator.text(), chunk)) == want);
     CHECK(project(collect_source(split_source)) == want);
   }
 }
@@ -157,7 +197,7 @@ TEST_CASE("every proper prefix of a generated document is rejected", "[property]
   for (std::uint32_t seed = 1; seed <= 60; ++seed) {
     Generator generator(seed);
     generator.value(3);
-    const std::string_view text = generator.text;
+    const std::string_view text = generator.text();
     const bool is_container = text.find_first_of("[{") != std::string_view::npos;
     if (!is_container) {
       continue;
@@ -175,7 +215,7 @@ TEST_CASE("skip_value consumes exactly one generated value", "[property]") {
   for (std::uint32_t seed = 1; seed <= 100; ++seed) {
     Generator generator(seed);
     generator.value(4);
-    StringSource source(generator.text);
+    StringSource source(generator.text());
     JsonReader reader(source);
     reader.next();
     reader.skip_value();
